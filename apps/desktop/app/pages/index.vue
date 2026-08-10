@@ -13,6 +13,7 @@ import type { SearchResult, TagUsage } from '@suisui/shared'
 import RecorderPanel from '~/components/recorder/RecorderPanel.vue'
 import GlobalSearch from '~/components/GlobalSearch.vue'
 import TagBrowser from '~/components/TagBrowser.vue'
+import GherkinEditor from '~/components/GherkinEditor.vue'
 
 const workspaceStore = useWorkspaceStore()
 const stepsStore = useStepsStore()
@@ -103,6 +104,9 @@ const showStepPanel = ref(false) // Hidden by default, shown in edit mode
 
 // Current view mode from ScenarioBuilder
 const currentViewMode = ref<'read' | 'edit'>('read')
+
+// Raw Gherkin editor panel (side-by-side with the visual builder)
+const showGherkinPanel = ref(false)
 
 // Top-level view: editor (read/edit) vs runner (dedicated run view)
 const activeView = ref<'editor' | 'runner' | 'tags'>('editor')
@@ -754,6 +758,20 @@ async function handleRunTag(tag: string) {
                   : 'Run this feature in a visible browser (watch the replay)'"
                 @click="quickRunCurrentSpec"
               />
+              <!-- Raw Gherkin panel toggle -->
+              <Button
+                v-if="activeView === 'editor' && (scenarioStore.currentFeaturePath || scenarioStore.scenario.name)"
+                icon="pi pi-code"
+                label="Gherkin"
+                text
+                size="small"
+                :severity="showGherkinPanel ? 'primary' : 'secondary'"
+                :aria-pressed="showGherkinPanel"
+                data-testid="toggle-gherkin-btn"
+                :title="showGherkinPanel ? 'Hide raw Gherkin' : 'Show raw Gherkin (edit text and the builder syncs)'"
+                @click="showGherkinPanel = !showGherkinPanel"
+              />
+
               <!-- Mode Controls -->
               <div
                 v-if="activeView === 'editor' && (scenarioStore.currentFeaturePath || scenarioStore.scenario.name)"
@@ -861,14 +879,24 @@ async function handleRunTag(tag: string) {
           >
             <!-- Runner view: config panel handles toolbar + filters/results toggle -->
             <RunConfigPanel v-if="activeView === 'runner'" />
-            <!-- Editor view: show scenario builder -->
-            <ScenarioBuilder
+            <!-- Editor view: scenario builder, optionally split with the raw Gherkin editor -->
+            <div
               v-else
-              :edit-mode="editMode"
-              :view-mode="currentViewMode"
-              @toggle-edit-mode="toggleEditMode"
-              @record="showRecorder = true"
-            />
+              class="editor-split"
+              :class="{ 'with-gherkin': showGherkinPanel }"
+            >
+              <ScenarioBuilder
+                class="editor-split-builder"
+                :edit-mode="editMode"
+                :view-mode="currentViewMode"
+                @toggle-edit-mode="toggleEditMode"
+                @record="showRecorder = true"
+              />
+              <GherkinEditor
+                v-if="showGherkinPanel"
+                class="editor-split-gherkin"
+              />
+            </div>
           </div>
         </section>
 
@@ -1538,6 +1566,28 @@ async function handleRunTag(tag: string) {
   padding: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* Editor split: visual builder beside the raw Gherkin editor. */
+.editor-split {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+
+.editor-split-builder {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+}
+
+.editor-split-gherkin {
+  flex: 0 0 45%;
+  min-width: 340px;
+  max-width: 680px;
+  height: 100%;
+  border-left: 1px solid var(--surface-border);
 }
 
 .right-panel .panel-content {

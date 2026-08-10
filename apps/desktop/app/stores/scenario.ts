@@ -2,6 +2,9 @@ import { defineStore } from 'pinia'
 import type { Scenario, ScenarioStep, StepArg, ValidationResult, StepKeyword, StepArgDefinition, ExampleTable, ExampleRow, StepDefinition } from '@suisui/shared'
 import { resolvePattern, findBestMatch } from '@suisui/shared'
 import { toGherkinTable, parseTableValue, parseGherkinTable, stringifyTableValue } from '~/utils/tableUtils'
+import { validateGherkinText, type GherkinParseError } from '~/utils/gherkinValidation'
+
+export type ApplyGherkinResult = { ok: true } | { ok: false; errors: GherkinParseError[] }
 
 function generateStepId(): string {
   return `step-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
@@ -742,6 +745,30 @@ export const useScenarioStore = defineStore('scenario', {
       }
 
       this.activeScenarioIndex = 0
+    },
+
+    /**
+     * Apply raw Gherkin text edited by the user back into the scenario model.
+     *
+     * Unlike {@link parseGherkin}, this never corrupts state on bad input: the text
+     * is structurally validated first and only parsed (via `parseGherkin`) when valid.
+     * On failure the current model is left untouched and the errors are returned so
+     * the editor can surface them (issue #72).
+     */
+    applyGherkinText(content: string, stepDefinitions: StepDefinition[] = []): ApplyGherkinResult {
+      const errors = validateGherkinText(content)
+      if (errors.length > 0) {
+        return { ok: false, errors }
+      }
+      // Preserve which scenario the user was on where possible — parseGherkin resets
+      // the active index to 0.
+      const previousIndex = this.activeScenarioIndex
+      this.parseGherkin(content, stepDefinitions)
+      if (previousIndex < this.scenarios.length) {
+        this.activeScenarioIndex = previousIndex
+      }
+      this.isDirty = true
+      return { ok: true }
     },
 
     clear() {
