@@ -287,6 +287,14 @@ as the primary metadata source.
   explicit `defineStep()` → callback types → `step``` fragments → pattern
 inference → runtime → unknown. Every step/param carries `origin`+`precision`
   (exact/inferred/partial/unknown).
+- **Scope/context model** (issue #96): every `CatalogStep` also carries a derived
+  `scope` (`{ name, source, kind }`) so the catalog groups by domain/page/source,
+  not just keyword. Precedence: explicit `defineStep({ scope | category })` →
+  `page:`/`domain:`/`scope:` annotation tag → inferred from the file/folder path
+  (`scope.ts#deriveScope`, always non-throwing). The picker (`StepSelector.vue`)
+  adds a Scope filter, a Grouped/Flat toggle, and a Context picker that surfaces
+  applicable steps first (`groupStepsByScope` / `orderByContext` in
+  `catalogFilters.ts`).
 - **`@suisui/step-regex`** gained optional `defineStep()` + fragment metadata
   (dependency-free); `step``` still returns a plain string for playwright-bdd.
 - **Backward-compat**: `catalogStepToStepDefinition()` (in `@suisui/shared`)

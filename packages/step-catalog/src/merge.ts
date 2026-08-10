@@ -18,6 +18,7 @@ import type { RawStepCandidate } from './internal-types'
 import { deriveParameters } from './adapters/pattern-analyzer'
 import { diagnostics } from './diagnostics'
 import { stableStepId } from './ids'
+import { deriveScope } from './scope'
 
 const PRECISION_RANK: Record<MetadataPrecision, number> = {
   unknown: 0,
@@ -120,6 +121,16 @@ export function assembleStep(candidate: RawStepCandidate): CatalogStep {
   if (meta?.title) step.title = meta.title
   if (description) step.description = description
   if (meta?.category) step.category = meta.category
+
+  // Scope/context group (issue #96): explicit scope/category > annotation tag >
+  // inferred from the file path. Always populated so the catalog can be grouped
+  // by domain/page/source, not just keyword.
+  step.scope = deriveScope({
+    relPath: candidate.sourceForId.relPath,
+    tags: step.tags,
+    explicitScope: meta?.scope,
+    category: meta?.category,
+  })
 
   // Apply per-parameter labels/descriptions/examples and validate keys.
   if (meta?.parameters) {

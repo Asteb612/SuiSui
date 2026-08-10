@@ -22,7 +22,8 @@ import type { StepCatalogResult } from '@suisui/shared'
 import type { CacheEnvelope, CacheFingerprint } from './internal-types'
 
 /** Cache-busting token; bump when the engine's analysis semantics change. */
-export const ENGINE_VERSION = '0.1.0'
+// 0.2.0 — steps now carry a derived `scope` (issue #96); invalidate old caches.
+export const ENGINE_VERSION = '0.2.0'
 
 /** Short content hash (16 hex chars of sha256). */
 export function hashContent(content: string): string {

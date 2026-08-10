@@ -59,6 +59,7 @@ export function readDefineStepMeta(obj: ts.ObjectLiteralExpression): RawDefineSt
     if (key === 'title') meta.title = readString(value)
     else if (key === 'description') meta.description = readString(value)
     else if (key === 'category') meta.category = readString(value)
+    else if (key === 'scope') meta.scope = readString(value)
     else if (key === 'tags') meta.tags = readStringArray(value)
     else if (key === 'parameters') meta.parameters = readParameters(value)
   }

@@ -48,6 +48,18 @@ export const useStepsStore = defineStore('steps', {
     catalogTags: (state): string[] =>
       [...new Set(state.catalog.flatMap((s) => s.tags))].sort(),
 
+    /**
+     * Distinct scope/context group names in the catalog (issue #96), sorted
+     * with the General bucket last. Drives the scope filter and context picker.
+     */
+    catalogScopes: (state): string[] => {
+      const names = new Set(state.catalog.map((s) => s.scope?.name ?? 'General'))
+      return [...names].sort((a, b) => {
+        if (a === 'General' !== (b === 'General')) return a === 'General' ? 1 : -1
+        return a.localeCompare(b)
+      })
+    },
+
     /** Distinct parameter types present across catalog steps (sorted). */
     catalogParameterTypes: (state): string[] =>
       [...new Set(state.catalog.flatMap((s) => s.parameters.map((p) => p.type)))].sort(),

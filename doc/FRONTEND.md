@@ -984,14 +984,31 @@ Secrets never enter the renderer — the store only ever sees `hasApiKey: boolea
   `CatalogStep[]`) and mirror it into `steps` (adapted `StepDefinition[]`) via
   `catalogStepToStepDefinition`, so scenario/Gherkin behavior is unchanged.
 - Getters: `catalogStepById`, `catalogCategories`, `catalogTags`,
-  `catalogParameterTypes`, `catalogPrecisions`.
+  `catalogParameterTypes`, `catalogPrecisions`, `catalogScopes`.
 
 `StepSelector.vue` gains catalog filters (keyword, text, category, tag,
-parameter type, precision) and shows per-step source `file:line`, a precision
-marker, and diagnostics badges. Filtering logic is the pure
+parameter type, precision, **scope**) and shows per-step source `file:line`, a
+precision marker, and diagnostics badges. Filtering logic is the pure
 `app/utils/catalogFilters.ts` (`filterCatalogSteps`, `stepMaxSeverity`).
 `ScenarioBuilder.vue` renders numeric inputs for `int`/`float` parameters
 (enum → select, table → grid, string/unknown → text).
+
+### Scope / context organization (issue #96)
+
+Beyond keyword, the picker can organize by **scope** — the domain/page/source a
+step belongs to (Cucumber's recommended axis). `StepSelector.vue` adds:
+
+- a **Scope** filter (limit to one group), a **Grouped/Flat** toggle
+  (`groupByScope`), and a **Context** picker (`scopeContext`);
+- grouped rendering via `groupStepsByScope(steps, context)` — one sticky header
+  per scope, alphabetical with the `General` bucket last, the context group
+  hoisted first;
+- context-aware ordering in flat mode via `orderByContext(steps, context)` —
+  applicable-scope steps surfaced first, relative order preserved.
+
+All three helpers (plus `stepScopeName`) are pure functions in
+`app/utils/catalogFilters.ts`. The scope itself is derived in the engine and
+carried on `CatalogStep.scope` (see SERVICES.md).
 
 ## Recorder (renderer, feature 007-native-recorder)
 

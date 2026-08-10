@@ -496,6 +496,23 @@ class StepCatalogService {
 - The engine reads step files from the workspace resolved by `WorkspaceService`;
   the renderer never supplies paths.
 
+### Scope derivation (issue #96)
+
+Every `CatalogStep` carries a derived `scope: StepScope` (`{ name, source, kind }`)
+so the catalog can be grouped by domain/page/source, not just keyword. The pure,
+project-code-free `packages/step-catalog/src/scope.ts#deriveScope` resolves it
+with precedence (high→low), populated in `merge.ts#assembleStep`:
+
+1. **explicit** — `defineStep({ scope })`, or `defineStep({ category })` as a fallback;
+2. **annotation** — a `page:`/`domain:`/`scope:`/`category:` tag on the step
+   (`scopeFromTags`, prefix-insensitive, author casing preserved);
+3. **inferred** — the step-definition file/folder path (`inferScopeFromPath`):
+   the nearest meaningful (non-container) folder wins for nested layouts, else
+   the cleaned file base (`checkout.steps.ts` → `checkout`), else `General`.
+
+A scope is always produced (inference never throws), so grouping always works.
+`ENGINE_VERSION` was bumped to `0.2.0` to invalidate pre-scope on-disk caches.
+
 ## Recorder services (`electron/services/recorder/`, feature 007-native-recorder)
 
 Main-process only, singleton + DI (Constitution IV). Serializable types live in

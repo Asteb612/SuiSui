@@ -30,6 +30,8 @@ export interface RawDefineStepMeta {
   title?: string
   description?: string
   category?: string
+  /** Explicit scope/context group (issue #96), e.g. 'checkout'. */
+  scope?: string
   tags?: string[]
   parameters?: Record<
     string,
