@@ -8,6 +8,7 @@ import type { WorkspaceVariable } from '../types/variables'
 import type { NodeRuntimeInfo, NodeExtractionResult } from '../types/node'
 import type { DependencyStatus, DependencyInstallResult, PackageJsonCheckResult } from '../types/dependency'
 import type { GitWorkspaceParams, GitCredentials, WorkspaceMetadata, PullResult, WorkspaceStatusResult, CommitPushOptions, CommitPushResult, BranchListResult } from '../types/gitWorkspace'
+import type { WorkspaceDiffResult } from '../types/gitDiff'
 import type { AIProviderConfig, AIProviderStatus, AIStatusTarget, AIGenerationRequest, AIStreamChunk, AIStreamDone, AIStreamError } from '../types/ai'
 import type {
   RecorderStartOptions,
@@ -131,6 +132,8 @@ export interface ElectronAPI {
     cloneOrOpen: (params: GitWorkspaceParams) => Promise<WorkspaceMetadata>
     pull: (localPath: string, credentials?: GitCredentials) => Promise<PullResult>
     status: (localPath: string) => Promise<WorkspaceStatusResult>
+    /** Scenario-level (feature) + raw-text (fallback) diff of uncommitted changes. */
+    diff: (localPath: string) => Promise<WorkspaceDiffResult>
     commitAndPush: (localPath: string, credentials: GitCredentials | undefined, options: CommitPushOptions) => Promise<CommitPushResult>
     listBranches: (localPath: string) => Promise<BranchListResult>
     checkoutBranch: (localPath: string, branch: string) => Promise<void>

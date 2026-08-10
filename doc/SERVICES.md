@@ -327,6 +327,7 @@ The service checks for a remote origin via `git remote get-url origin`. When no 
 | `cloneOrOpen(params)`           | `GitWorkspaceParams`                | `WorkspaceMetadata`     | Clone repo or open existing       |
 | `pull(localPath, token)`        | `string, string`                    | `PullResult`            | Fetch + fast-forward merge        |
 | `getStatus(localPath)`          | `string`                            | `WorkspaceStatusResult` | Status matrix with glob filtering |
+| `getDiff(localPath)`            | `string`                            | `WorkspaceDiffResult`   | Human-readable pre-commit diff    |
 | `commitAndPush(localPath, ...)` | `string, string, CommitPushOptions` | `CommitPushResult`      | Stage, commit, push               |
 
 **Key Features:**
@@ -335,6 +336,15 @@ The service checks for a remote origin via `git remote get-url origin`. When no 
 - All operations wrapped in file-based lock via `WorkspaceMeta`
 - Status filtering: only reports files matching `features/**/*.feature`, `**/steps/**/*.{ts,js}`, `playwright/**`
 - Error mapping: HTTP 401/403 → `GitAuthError`, 404 → `WorkspaceNotFoundError`
+
+**Pre-commit diff (`getDiff`, issue #81):** reads each changed file's HEAD blob
+(`git.readBlob`) and working-tree content, then delegates the presentation to the
+pure `buildFileDiff` in `@suisui/shared` (`src/git/`). `.feature` files are parsed
+into a scenario/step view (`computeFeatureDiff`), everything else gets an
+LCS-based raw text diff (`computeTextDiff`); binary blobs are flagged, not shown.
+A delete+add pair with byte-identical content is collapsed into one `renamed`
+entry. The parsers are the same "never-throw line scanner" family as feature 009/011,
+so a malformed `.feature` degrades to a raw text diff rather than an error.
 
 ---
 

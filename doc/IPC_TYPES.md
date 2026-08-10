@@ -98,6 +98,7 @@ export const IPC_CHANNELS = {
   GIT_WS_CLONE_OR_OPEN: 'gitws:cloneOrOpen',
   GIT_WS_PULL: 'gitws:pull',
   GIT_WS_STATUS: 'gitws:status',
+  GIT_WS_DIFF: 'gitws:diff',
   GIT_WS_COMMIT_PUSH: 'gitws:commitPush',
 
   // GitHub Auth
@@ -182,6 +183,8 @@ export interface ElectronAPI {
     cloneOrOpen(params: GitWorkspaceParams): Promise<WorkspaceMetadata>
     pull(localPath: string, token: string): Promise<PullResult>
     status(localPath: string): Promise<WorkspaceStatusResult>
+    /** Human-readable pre-commit diff: scenario-level for `.feature`, raw text otherwise. */
+    diff(localPath: string): Promise<WorkspaceDiffResult>
     commitAndPush(
       localPath: string,
       token: string,
