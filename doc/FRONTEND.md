@@ -134,6 +134,36 @@ The header "Change Workspace" button opens a dropdown menu with "Open Local Work
 
 ---
 
+### GherkinEditor.vue
+
+**Purpose:** Raw Gherkin text editor kept in two-way sync with the visual builder
+(issue #72). Toggled from the editor header ("Gherkin" button) and shown beside
+`ScenarioBuilder` in a split layout.
+
+**Behaviour:**
+
+- **Builder → text:** watches `scenarioStore.toGherkin()` and refreshes the textarea
+  whenever the model changes — but only while the textarea is **not** focused, so a
+  builder edit never yanks the user's cursor mid-typing.
+- **Text → model:** debounced (400 ms) edits are applied via
+  `scenarioStore.applyGherkinText()`, which validates the text first and only commits
+  when it is structurally valid. On blur it re-syncs to the normalised `toGherkin()`
+  output.
+- **Invalid text is safe:** parse errors are listed inline (with line numbers) and the
+  builder model is left untouched — invalid Gherkin can never corrupt state.
+- Round-trips backgrounds, tags, scenario outlines/examples and DataTables (all handled
+  by the existing `parseGherkin`/`toGherkin`).
+
+**Store Dependencies:**
+
+- `useScenarioStore` - `toGherkin()`, `applyGherkinText()`
+- `useStepsStore` - step definitions used to match typed steps back to catalog patterns
+
+**Related util:** `app/utils/gherkinValidation.ts` (`validateGherkinText`) — structural
+gate used by `applyGherkinText`.
+
+---
+
 ### StepSelector.vue
 
 **Purpose:** Displays available steps for adding to scenario.
@@ -562,31 +592,32 @@ interface Examples {
 
 **Actions:**
 
-| Action                                  | Description                      |
-| --------------------------------------- | -------------------------------- |
-| `setFeatureName(name)`                  | Update feature name              |
-| `setFeatureDescription(desc)`           | Update feature description       |
-| `setScenarioName(name)`                 | Update active scenario name      |
-| `addScenario()`                         | Add new empty scenario           |
-| `removeScenario(index)`                 | Remove scenario at index         |
-| `setActiveScenario(index)`              | Switch active scenario           |
-| `addStep(keyword, pattern, args)`       | Add step with auto-generated ID  |
-| `updateStep(stepId, updates)`           | Modify step properties           |
-| `updateStepArg(stepId, argName, value)` | Update single argument           |
-| `removeStep(stepId)`                    | Delete step                      |
-| `moveStep(fromIndex, toIndex)`          | Reorder steps                    |
-| `addBackgroundStep(step)`               | Add background step              |
-| `removeBackgroundStep(stepId)`          | Remove background step           |
-| `moveBackgroundStep(from, to)`          | Reorder background               |
-| `setExamples(examples)`                 | Set scenario outline examples    |
-| `addExampleRow(row)`                    | Add row to examples table        |
-| `removeExampleRow(index)`               | Remove example row               |
-| `validate()`                            | Call IPC validation              |
-| `save(featurePath)`                     | Convert to Gherkin and write     |
-| `loadFromFeature(path, stepDefs)`       | Parse Gherkin with step matching |
-| `toGherkin()`                           | Convert to Gherkin syntax        |
-| `parseGherkin(content, stepDefs)`       | Parse Gherkin content            |
-| `clear()`                               | Reset all state                  |
+| Action                                  | Description                                                                    |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| `setFeatureName(name)`                  | Update feature name                                                            |
+| `setFeatureDescription(desc)`           | Update feature description                                                     |
+| `setScenarioName(name)`                 | Update active scenario name                                                    |
+| `addScenario()`                         | Add new empty scenario                                                         |
+| `removeScenario(index)`                 | Remove scenario at index                                                       |
+| `setActiveScenario(index)`              | Switch active scenario                                                         |
+| `addStep(keyword, pattern, args)`       | Add step with auto-generated ID                                                |
+| `updateStep(stepId, updates)`           | Modify step properties                                                         |
+| `updateStepArg(stepId, argName, value)` | Update single argument                                                         |
+| `removeStep(stepId)`                    | Delete step                                                                    |
+| `moveStep(fromIndex, toIndex)`          | Reorder steps                                                                  |
+| `addBackgroundStep(step)`               | Add background step                                                            |
+| `removeBackgroundStep(stepId)`          | Remove background step                                                         |
+| `moveBackgroundStep(from, to)`          | Reorder background                                                             |
+| `setExamples(examples)`                 | Set scenario outline examples                                                  |
+| `addExampleRow(row)`                    | Add row to examples table                                                      |
+| `removeExampleRow(index)`               | Remove example row                                                             |
+| `validate()`                            | Call IPC validation                                                            |
+| `save(featurePath)`                     | Convert to Gherkin and write                                                   |
+| `loadFromFeature(path, stepDefs)`       | Parse Gherkin with step matching                                               |
+| `toGherkin()`                           | Convert to Gherkin syntax                                                      |
+| `parseGherkin(content, stepDefs)`       | Parse Gherkin content                                                          |
+| `applyGherkinText(content, stepDefs)`   | Validate then parse raw text; returns errors instead of corrupting state (#72) |
+| `clear()`                               | Reset all state                                                                |
 
 **Getters:**
 
