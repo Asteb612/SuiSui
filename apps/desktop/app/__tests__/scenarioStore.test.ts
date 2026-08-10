@@ -317,6 +317,56 @@ Feature: CRM Project Management
     })
   })
 
+  describe('line ending preservation', () => {
+    it('re-emits a CRLF file with CRLF, not LF', () => {
+      const store = useScenarioStore()
+      const content = ['@crm', 'Feature: CRM', '', '  Scenario: Login', '    Given I am logged in'].join('\r\n')
+
+      store.parseGherkin(content)
+      const output = store.toGherkin()
+
+      expect(store.lineEnding).toBe('\r\n')
+      expect(output).toContain('\r\n')
+      // Every newline is a CRLF — no lone LF slipped through.
+      expect(output.replace(/\r\n/g, '')).not.toContain('\n')
+    })
+
+    it('leaves an LF file as LF', () => {
+      const store = useScenarioStore()
+      const content = ['@crm', 'Feature: CRM', '', '  Scenario: Login', '    Given I am logged in'].join('\n')
+
+      store.parseGherkin(content)
+      const output = store.toGherkin()
+
+      expect(store.lineEnding).toBe('\n')
+      expect(output).not.toContain('\r\n')
+    })
+
+    it('defaults to LF for a new feature', () => {
+      const store = useScenarioStore()
+      store.createNew('Fresh')
+
+      expect(store.lineEnding).toBe('\n')
+      expect(store.toGherkin()).not.toContain('\r\n')
+    })
+
+    it('resets to LF after clear', () => {
+      const store = useScenarioStore()
+      store.parseGherkin('Feature: CRM\r\n\r\n  Scenario: X\r\n    Given I am logged in')
+      expect(store.lineEnding).toBe('\r\n')
+
+      store.clear()
+      expect(store.lineEnding).toBe('\n')
+    })
+
+    it('treats a single-line or empty file as LF', () => {
+      const store = useScenarioStore()
+      store.parseGherkin('Feature: Solo')
+
+      expect(store.lineEnding).toBe('\n')
+    })
+  })
+
   describe('example management', () => {
     it('adds example column', () => {
       const store = useScenarioStore()

@@ -7,6 +7,23 @@ function generateStepId(): string {
   return `step-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
 }
 
+/**
+ * Detect the dominant line ending in raw file content.
+ *
+ * Saving regenerates the whole `.feature` file from the in-memory model, so we
+ * must re-emit with the ending the file already used — otherwise a CRLF file
+ * (a Windows checkout with `core.autocrlf` unset, or any repo that commits
+ * CRLF) is rewritten to LF on the first save, producing a diff that touches
+ * every line and buries the one real change. LF is the default when a file has
+ * no CRLF, is empty, or is a single line.
+ */
+function detectLineEnding(content: string): '\n' | '\r\n' {
+  const crlf = (content.match(/\r\n/g) ?? []).length
+  const totalLf = (content.match(/\n/g) ?? []).length
+  const lfOnly = totalLf - crlf
+  return crlf > lfOnly ? '\r\n' : '\n'
+}
+
 export const useScenarioStore = defineStore('scenario', {
   state: () => ({
     featureName: '' as string,
@@ -18,6 +35,9 @@ export const useScenarioStore = defineStore('scenario', {
     validation: null as ValidationResult | null,
     isDirty: false,
     currentFeaturePath: null as string | null,
+    // Line ending of the loaded file, re-emitted on save so a CRLF file stays
+    // CRLF instead of being normalised to LF. Defaults to LF for new files.
+    lineEnding: '\n' as '\n' | '\r\n',
   }),
 
   getters: {
@@ -553,7 +573,7 @@ export const useScenarioStore = defineStore('scenario', {
         lines.push('')
       }
 
-      return lines.join('\n')
+      return lines.join(this.lineEnding)
     },
 
     async loadFromFeature(featurePath: string, stepDefinitions: StepDefinition[] = []) {
@@ -573,6 +593,9 @@ export const useScenarioStore = defineStore('scenario', {
       this.featureName = ''
       this.featureTags = []
       this.featureDescription = ''
+      // Remember the file's line ending so save() re-emits it instead of
+      // normalising CRLF to LF.
+      this.lineEnding = detectLineEnding(content)
       let currentScenario: Scenario | null = null
       let parsingBackground = false
       let parsingExamples = false
@@ -754,6 +777,7 @@ export const useScenarioStore = defineStore('scenario', {
       this.validation = null
       this.isDirty = false
       this.currentFeaturePath = null
+      this.lineEnding = '\n'
     },
 
     createNew(name: string) {
@@ -766,6 +790,7 @@ export const useScenarioStore = defineStore('scenario', {
       this.validation = null
       this.isDirty = true
       this.currentFeaturePath = null
+      this.lineEnding = '\n'
     },
 
     replaceStep(stepId: string, keyword: StepKeyword, pattern: string, args: StepArgDefinition[]) {
