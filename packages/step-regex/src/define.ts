@@ -27,6 +27,12 @@ export interface StepMetadata<A extends StepArgs = StepArgs> {
   title?: string
   description?: string
   category?: string
+  /**
+   * Scope/context group (issue #96): the domain object or page this step
+   * belongs to, e.g. 'checkout' or 'login'. Takes precedence over the scope
+   * inferred from the file path.
+   */
+  scope?: string
   tags?: string[]
   /** Per-parameter descriptive metadata, keyed by capture name. */
   parameters?: Record<string, StepParameterMeta>

@@ -94,6 +94,29 @@ export interface CatalogStepPattern {
   flags?: string
 }
 
+/**
+ * How a step's {@link StepScope} was determined, in decreasing authority.
+ * `explicit` — author set it via `defineStep({ scope })` (or `category`);
+ * `annotation` — a `scope:`/`page:`/`domain:` tag; `inferred` — derived from
+ * the step-definition file/folder path out of the box (issue #96).
+ */
+export type StepScopeSource = 'explicit' | 'annotation' | 'inferred'
+
+/**
+ * Scope/context grouping for a step (issue #96): the domain object, page, or
+ * source the step belongs to. This is the axis Cucumber's own guidance
+ * recommends for finding steps — more useful than keyword alone. `name` is a
+ * stable grouping key; `kind` labels the annotation family when known.
+ */
+export interface StepScope {
+  /** Stable group key/label, e.g. "checkout", "login". */
+  name: string
+  /** Where the scope was determined from. */
+  source: StepScopeSource
+  /** Annotation family when known: page/domain/category/source. */
+  kind?: 'page' | 'domain' | 'category' | 'source'
+}
+
 export interface CatalogStep {
   id: string
   keyword: CatalogStepKeyword
@@ -101,6 +124,13 @@ export interface CatalogStep {
   title?: string
   description?: string
   category?: string
+  /**
+   * Scope/context group for this step (issue #96). Always populated by the
+   * engine — inferred from the file path at minimum — so the catalog can be
+   * grouped by domain/page/source, not just keyword. Optional in the contract
+   * for backward compatibility with pre-scope catalogs.
+   */
+  scope?: StepScope
   tags: string[]
   parameters: CatalogParameter[]
   fixtures: string[]

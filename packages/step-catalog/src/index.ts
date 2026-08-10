@@ -14,6 +14,13 @@ export type {
   CacheEnvelope,
   CacheFingerprint,
 } from './internal-types'
+export {
+  deriveScope,
+  inferScopeFromPath,
+  scopeFromTags,
+  GENERAL_SCOPE,
+} from './scope'
+export type { DeriveScopeInput } from './scope'
 export { createDiagnostic, diagnostics } from './diagnostics'
 export { stableStepId, canonicalizePattern, canonicalizeRegex } from './ids'
 export {

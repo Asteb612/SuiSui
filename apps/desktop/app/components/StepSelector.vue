@@ -4,7 +4,13 @@ import { useStepsStore } from '~/stores/steps'
 import { useScenarioStore } from '~/stores/scenario'
 import { useWorkspaceStore } from '~/stores/workspace'
 import { formatStepPattern } from '~/utils/stepPatternFormatter'
-import { filterCatalogSteps, stepMaxSeverity, stepSourceLabel } from '~/utils/catalogFilters'
+import {
+  filterCatalogSteps,
+  groupStepsByScope,
+  orderByContext,
+  stepMaxSeverity,
+  stepSourceLabel,
+} from '~/utils/catalogFilters'
 import { catalogStepToStepDefinition } from '@suisui/shared'
 import type { StepKeyword, StepDefinition, CatalogStep } from '@suisui/shared'
 
@@ -30,6 +36,12 @@ const tagFilter = ref('')
 const typeFilter = ref('')
 const precisionFilter = ref('')
 
+// Scope/context organization (issue #96)
+const scopeFilter = ref('')
+const groupByScope = ref(false)
+/** Current page/section context; applicable steps are surfaced first. */
+const scopeContext = ref('')
+
 const keywords: StepKeyword[] = ['Given', 'When', 'Then']
 
 const hasCatalog = computed(() => stepsStore.catalog.length > 0)
@@ -38,24 +50,59 @@ const hasFeatureSelected = computed(() => {
   return workspaceStore.selectedFeature !== null || scenarioStore.currentFeaturePath !== null
 })
 
-const filteredSteps = computed<StepDefinition[]>(() => {
+/** Catalog steps after all filters (issue #96 scope filter included). */
+const filteredCatalog = computed<CatalogStep[]>(() => {
+  if (!hasCatalog.value) return []
+  return filterCatalogSteps(stepsStore.catalog, {
+    keyword: selectedKeyword.value,
+    text: searchQuery.value,
+    category: categoryFilter.value || undefined,
+    tag: tagFilter.value || undefined,
+    parameterType: typeFilter.value || undefined,
+    precision: precisionFilter.value || undefined,
+    scope: scopeFilter.value || undefined,
+  })
+})
+
+/**
+ * Rows to render: either a scope-group header or a step. Grouping by scope and
+ * context-aware ordering (issue #96) are applied here so the template stays a
+ * single flat list that shares one row markup.
+ */
+type RenderRow =
+  | { type: 'header'; scope: string; count: number }
+  | { type: 'step'; step: StepDefinition }
+
+const renderRows = computed<RenderRow[]>(() => {
   if (hasCatalog.value) {
-    return filterCatalogSteps(stepsStore.catalog, {
-      keyword: selectedKeyword.value,
-      text: searchQuery.value,
-      category: categoryFilter.value || undefined,
-      tag: tagFilter.value || undefined,
-      parameterType: typeFilter.value || undefined,
-      precision: precisionFilter.value || undefined,
-    }).map(catalogStepToStepDefinition)
+    const context = scopeContext.value || undefined
+    if (groupByScope.value) {
+      const rows: RenderRow[] = []
+      for (const group of groupStepsByScope(filteredCatalog.value, context)) {
+        rows.push({ type: 'header', scope: group.scope, count: group.steps.length })
+        for (const step of group.steps) {
+          rows.push({ type: 'step', step: catalogStepToStepDefinition(step) })
+        }
+      }
+      return rows
+    }
+    return orderByContext(filteredCatalog.value, context).map((step) => ({
+      type: 'step',
+      step: catalogStepToStepDefinition(step),
+    }))
   }
 
   // Legacy fallback (pre-catalog): keyword + text over exported steps.
   const steps = stepsStore.stepsByKeyword(selectedKeyword.value)
-  if (!searchQuery.value) return steps
   const query = searchQuery.value.toLowerCase()
-  return steps.filter((step) => step.pattern.toLowerCase().includes(query))
+  const filtered = query
+    ? steps.filter((step) => step.pattern.toLowerCase().includes(query))
+    : steps
+  return filtered.map((step) => ({ type: 'step' as const, step }))
 })
+
+/** Number of actual step rows (excludes group headers) for empty-state logic. */
+const stepRowCount = computed(() => renderRows.value.filter((r) => r.type === 'step').length)
 
 /** Rich catalog metadata for a rendered (adapted) step, if available. */
 function catalogFor(id: string): CatalogStep | undefined {
@@ -190,6 +237,42 @@ async function refreshSteps() {
           show-clear
           data-testid="filter-precision"
         />
+        <Select
+          v-if="stepsStore.catalogScopes.length"
+          v-model="scopeFilter"
+          :options="['', ...stepsStore.catalogScopes]"
+          placeholder="Scope"
+          size="small"
+          show-clear
+          data-testid="filter-scope"
+        />
+      </div>
+
+      <!-- Scope/context organization (issue #96) -->
+      <div
+        v-if="hasCatalog && stepsStore.catalogScopes.length"
+        class="scope-controls"
+        data-testid="scope-controls"
+      >
+        <ToggleButton
+          v-model="groupByScope"
+          on-label="Grouped"
+          off-label="Flat"
+          on-icon="pi pi-objects-column"
+          off-icon="pi pi-list"
+          size="small"
+          title="Group steps by scope (domain/page/source)"
+          data-testid="toggle-group-scope"
+        />
+        <Select
+          v-model="scopeContext"
+          :options="['', ...stepsStore.catalogScopes]"
+          placeholder="Context"
+          size="small"
+          show-clear
+          title="Surface steps for the current page/section first"
+          data-testid="filter-context"
+        />
       </div>
 
       <div
@@ -201,7 +284,7 @@ async function refreshSteps() {
       </div>
 
       <div
-        v-else-if="filteredSteps.length === 0"
+        v-else-if="stepRowCount === 0"
         class="empty-state"
       >
         <p v-if="stepsStore.steps.length === 0">
@@ -216,87 +299,106 @@ async function refreshSteps() {
         v-else
         class="step-items"
       >
-        <li
-          v-for="step in filteredSteps"
-          :key="step.id"
-          :class="{ generic: step.isGeneric }"
-          data-testid="step-item"
-          draggable="true"
-          @click="addStep(step)"
-          @dragstart="handleDragStart(step, $event)"
+        <template
+          v-for="(row, rowIndex) in renderRows"
+          :key="row.type === 'header' ? `h:${row.scope}` : row.step.id"
         >
-          <div class="step-pattern">
-            <span class="keyword">{{ step.keyword }}</span>
-            <span
-              :aria-label="step.pattern"
-              v-html="formatStepPattern(step.pattern).html"
-            />
-          </div>
-          <div
-            v-if="titleFor(step.id) || categoryFor(step.id)"
-            class="catalog-title"
+          <li
+            v-if="row.type === 'header'"
+            class="scope-header"
+            :class="{ 'context-match': row.scope === scopeContext }"
+            data-testid="scope-header"
           >
+            <i class="pi pi-folder" />
+            <span class="scope-name">{{ row.scope }}</span>
+            <span class="scope-count">{{ row.count }}</span>
             <span
-              v-if="titleFor(step.id)"
-              class="step-title"
-              data-testid="step-title"
-            >{{ titleFor(step.id) }}</span>
-            <span
-              v-if="categoryFor(step.id)"
-              class="category-badge"
-              data-testid="step-category"
-            >{{ categoryFor(step.id) }}</span>
-          </div>
-          <div
-            v-if="formatStepPattern(step.pattern).argDescriptions.length > 0"
-            class="step-arg-descriptions"
+              v-if="row.scope === scopeContext"
+              class="context-tag"
+            >context</span>
+          </li>
+          <li
+            v-else
+            :class="{ generic: row.step.isGeneric }"
+            :data-row-index="rowIndex"
+            data-testid="step-item"
+            draggable="true"
+            @click="addStep(row.step)"
+            @dragstart="handleDragStart(row.step, $event)"
           >
-            <span
-              v-for="(argDesc, index) in formatStepPattern(step.pattern).argDescriptions"
-              :key="index"
-              class="arg-desc"
-              :class="{ 'enum-desc': argDesc.type === 'enum', 'table-desc': argDesc.type === 'table' }"
+            <div class="step-pattern">
+              <span class="keyword">{{ row.step.keyword }}</span>
+              <span
+                :aria-label="row.step.pattern"
+                v-html="formatStepPattern(row.step.pattern).html"
+              />
+            </div>
+            <div
+              v-if="titleFor(row.step.id) || categoryFor(row.step.id)"
+              class="catalog-title"
             >
-              <template v-if="argDesc.type === 'enum' && argDesc.enumValues">
-                {{ argDesc.name }}: {{ argDesc.enumValues.join(' | ') }}
-              </template>
-              <template v-else-if="argDesc.type === 'table' && argDesc.tableColumns">
-                {{ argDesc.name }}: {{ argDesc.tableColumns.join(', ') }}
-              </template>
-            </span>
-          </div>
-          <!-- Catalog metadata: source, precision, diagnostics (US3) -->
-          <div
-            v-if="catalogFor(step.id)"
-            class="catalog-meta"
-          >
+              <span
+                v-if="titleFor(row.step.id)"
+                class="step-title"
+                data-testid="step-title"
+              >{{ titleFor(row.step.id) }}</span>
+              <span
+                v-if="categoryFor(row.step.id)"
+                class="category-badge"
+                data-testid="step-category"
+              >{{ categoryFor(row.step.id) }}</span>
+            </div>
+            <div
+              v-if="formatStepPattern(row.step.pattern).argDescriptions.length > 0"
+              class="step-arg-descriptions"
+            >
+              <span
+                v-for="(argDesc, index) in formatStepPattern(row.step.pattern).argDescriptions"
+                :key="index"
+                class="arg-desc"
+                :class="{ 'enum-desc': argDesc.type === 'enum', 'table-desc': argDesc.type === 'table' }"
+              >
+                <template v-if="argDesc.type === 'enum' && argDesc.enumValues">
+                  {{ argDesc.name }}: {{ argDesc.enumValues.join(' | ') }}
+                </template>
+                <template v-else-if="argDesc.type === 'table' && argDesc.tableColumns">
+                  {{ argDesc.name }}: {{ argDesc.tableColumns.join(', ') }}
+                </template>
+              </span>
+            </div>
+            <!-- Catalog metadata: source, precision, diagnostics (US3) -->
+            <div
+              v-if="catalogFor(row.step.id)"
+              class="catalog-meta"
+            >
+              <span
+                v-if="sourceFor(row.step.id)"
+                class="source-badge"
+                data-testid="step-source"
+              ><i class="pi pi-file-o" /> {{ sourceFor(row.step.id) }}</span>
+              <span
+                class="precision-badge"
+                :class="`precision-${precisionFor(row.step.id)}`"
+                data-testid="step-precision"
+              >{{ precisionFor(row.step.id) }}</span>
+              <span
+                v-if="severityFor(row.step.id)"
+                class="diagnostic-badge"
+                :class="`severity-${severityFor(row.step.id)}`"
+                data-testid="step-diagnostic"
+                :title="catalogFor(row.step.id)!.diagnostics.map((d) => d.message).join('\n')"
+              ><i class="pi pi-exclamation-circle" /> {{ catalogFor(row.step.id)!.diagnostics.length }}</span>
+            </div>
             <span
-              v-if="sourceFor(step.id)"
-              class="source-badge"
-              data-testid="step-source"
-            ><i class="pi pi-file-o" /> {{ sourceFor(step.id) }}</span>
+              v-if="row.step.isGeneric"
+              class="generic-badge"
+            >Generic</span>
             <span
-              class="precision-badge"
-              :class="`precision-${precisionFor(step.id)}`"
-              data-testid="step-precision"
-            >{{ precisionFor(step.id) }}</span>
-            <span
-              v-if="severityFor(step.id)"
-              class="diagnostic-badge"
-              :class="`severity-${severityFor(step.id)}`"
-              data-testid="step-diagnostic"
-              :title="catalogFor(step.id)!.diagnostics.map((d) => d.message).join('\n')"
-            ><i class="pi pi-exclamation-circle" /> {{ catalogFor(step.id)!.diagnostics.length }}</span>
-          </div>
-          <span
-            v-if="step.isGeneric"
-            class="generic-badge"
-          >Generic</span>
-          <span
-            v-if="step.decorator"
-            class="decorator-badge"
-          >@{{ step.decorator }}</span>
-        </li>
+              v-if="row.step.decorator"
+              class="decorator-badge"
+            >@{{ row.step.decorator }}</span>
+          </li>
+        </template>
       </ul>
     </template>
   </div>
@@ -503,6 +605,62 @@ async function refreshSteps() {
   flex-wrap: wrap;
   gap: 0.375rem;
   padding: 0 0.75rem 0.5rem;
+}
+
+/* Scope/context organization (issue #96) */
+.scope-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.75rem 0.5rem;
+}
+
+.scope-header {
+  display: flex !important;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 1rem !important;
+  cursor: default !important;
+  background: var(--surface-ground);
+  border-bottom: 1px solid var(--surface-border);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-color-secondary);
+  text-transform: capitalize;
+}
+
+.scope-header:hover {
+  background: var(--surface-ground) !important;
+}
+
+.scope-header .scope-name {
+  flex: 1;
+}
+
+.scope-header .scope-count {
+  font-weight: 500;
+  padding: 0.05rem 0.4rem;
+  border-radius: 10px;
+  background: var(--surface-border);
+  color: var(--text-color-secondary);
+  font-size: 0.7rem;
+}
+
+.scope-header.context-match {
+  color: var(--primary-color);
+}
+
+.scope-header .context-tag {
+  text-transform: none;
+  font-weight: 600;
+  font-size: 0.65rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 3px;
+  background: rgba(59, 130, 246, 0.15);
+  color: var(--primary-color);
 }
 
 .catalog-meta {
