@@ -5,6 +5,7 @@ import type {
   CommitPushOptions,
   GitWorkspaceParams,
   GitCredentials,
+  CreatePullRequestOptions,
 } from '@suisui/shared'
 
 export const useGitWorkspaceStore = defineStore('gitWorkspace', {
@@ -14,6 +15,7 @@ export const useGitWorkspaceStore = defineStore('gitWorkspace', {
     isPulling: false,
     isCommitting: false,
     isSwitchingBranch: false,
+    isCreatingPr: false,
     status: null as WorkspaceStatusResult | null,
     error: null as string | null,
   }),
@@ -115,6 +117,23 @@ export const useGitWorkspaceStore = defineStore('gitWorkspace', {
       }
     },
 
+    async createPullRequest(
+      localPath: string,
+      credentials: GitCredentials | undefined,
+      options: CreatePullRequestOptions
+    ) {
+      this.isCreatingPr = true
+      this.error = null
+      try {
+        return await window.api.gitWorkspace.createPullRequest(localPath, credentials, options)
+      } catch (err) {
+        this.error = err instanceof Error ? err.message : 'Failed to create pull request'
+        throw err
+      } finally {
+        this.isCreatingPr = false
+      }
+    },
+
     clear() {
       this.metadata = null
       this.status = null
@@ -123,6 +142,7 @@ export const useGitWorkspaceStore = defineStore('gitWorkspace', {
       this.isPulling = false
       this.isCommitting = false
       this.isSwitchingBranch = false
+      this.isCreatingPr = false
     },
   },
 })

@@ -15,7 +15,7 @@ const panelError = ref<string | null>(null)
 const showCommitDialog = ref(false)
 const showAuthDialog = ref(false)
 const authToken = ref('')
-const pendingAction = ref<'pull' | 'commitAndPush' | null>(null)
+const pendingAction = ref<'pull' | 'commitAndPush' | 'createPr' | null>(null)
 let statusPollTimer: ReturnType<typeof setInterval> | null = null
 
 const hasChanges = computed(() => {
@@ -49,6 +49,7 @@ async function refreshWorkspaceGitStatus() {
 
 // --- Branch management ---
 const branches = ref<string[]>([])
+const remoteBranches = ref<string[]>([])
 const branchMenuRef = ref()
 const showNewBranchDialog = ref(false)
 const newBranchName = ref('')
@@ -58,10 +59,17 @@ async function loadBranches() {
   try {
     const result = await gitWorkspaceStore.listBranches(gitRoot.value)
     branches.value = result.branches
+    remoteBranches.value = result.remoteBranches ?? []
   } catch (err) {
     panelError.value = err instanceof Error ? err.message : 'Failed to list branches'
   }
 }
+
+// Remote branches with no matching local branch — checking one out creates a
+// local tracking branch.
+const remoteOnlyBranches = computed(() =>
+  remoteBranches.value.filter((b) => !branches.value.includes(b))
+)
 
 const branchMenuItems = computed(() => {
   const items: Array<Record<string, unknown>> = branches.value.map((b) => ({
@@ -69,6 +77,14 @@ const branchMenuItems = computed(() => {
     icon: b === branchName.value ? 'pi pi-check' : 'pi pi-code-branch',
     command: () => void switchBranch(b),
   }))
+  if (remoteOnlyBranches.value.length > 0) {
+    items.push({ separator: true })
+    items.push({ label: 'Remote branches', items: remoteOnlyBranches.value.map((b) => ({
+      label: b,
+      icon: 'pi pi-cloud',
+      command: () => void switchBranch(b),
+    })) })
+  }
   items.push({ separator: true })
   items.push({ label: 'Create new branch…', icon: 'pi pi-plus', command: () => openNewBranchDialog() })
   return items
@@ -106,8 +122,75 @@ async function confirmNewBranch() {
     lastMessage.value = `Created and switched to branch "${name}"`
     panelError.value = null
     showNewBranchDialog.value = false
+    await loadBranches()
   } catch (err) {
     panelError.value = err instanceof Error ? err.message : 'Failed to create branch'
+  }
+}
+
+// --- Pull request creation ---
+const showPrDialog = ref(false)
+const prTitle = ref('')
+const prBody = ref('')
+const prBase = ref('main')
+const prResult = ref<{ url: string; number: number } | null>(null)
+
+// Candidate target branches: every known branch except the current one (the head).
+const prBaseOptions = computed(() => {
+  const all = new Set<string>([...branches.value, ...remoteBranches.value])
+  all.delete(branchName.value)
+  return [...all].sort()
+})
+
+const canSubmitPr = computed(
+  () => prTitle.value.trim() !== '' && prBase.value.trim() !== '' && prBase.value !== branchName.value
+)
+
+async function openPrDialog() {
+  prResult.value = null
+  panelError.value = null
+  prTitle.value = branchName.value
+  prBody.value = ''
+  await loadBranches()
+  // Prefer `main`, then any other branch that isn't the current one.
+  prBase.value = prBaseOptions.value.includes('main')
+    ? 'main'
+    : (prBaseOptions.value[0] ?? 'main')
+  showPrDialog.value = true
+}
+
+async function runCreatePr(credentials?: GitCredentials): Promise<boolean> {
+  if (!gitRoot.value) return false
+  try {
+    const result = await gitWorkspaceStore.createPullRequest(gitRoot.value, credentials ?? getCredentials(), {
+      title: prTitle.value.trim(),
+      body: prBody.value.trim(),
+      base: prBase.value.trim(),
+      head: branchName.value,
+    })
+    prResult.value = { url: result.url, number: result.number }
+    lastMessage.value = `Pull request #${result.number} created`
+    panelError.value = null
+    showPrDialog.value = false
+    return true
+  } catch (err) {
+    if (isAuthError(err) && !credentials) {
+      showAuthPrompt('createPr')
+      return false
+    }
+    panelError.value = err instanceof Error ? err.message : 'Failed to create pull request'
+    return false
+  }
+}
+
+async function confirmCreatePr() {
+  if (!canSubmitPr.value) return
+  await runCreatePr()
+}
+
+function openPrLink() {
+  if (prResult.value?.url) {
+    void window.api.app.openExternal(prResult.value.url)
   }
 }
 
@@ -150,7 +233,7 @@ function closeAuthDialog() {
   pendingAction.value = null
 }
 
-function showAuthPrompt(action: 'pull' | 'commitAndPush') {
+function showAuthPrompt(action: 'pull' | 'commitAndPush' | 'createPr') {
   pendingAction.value = action
   authToken.value = ''
   showAuthDialog.value = true
@@ -227,6 +310,12 @@ async function submitAuthCredentials() {
 
   if (pendingAction.value === 'pull') {
     await pull(creds)
+  } else if (pendingAction.value === 'createPr') {
+    const ok = await runCreatePr(creds)
+    if (!ok) {
+      if (!panelError.value) panelError.value = 'Authentication failed. Check your token and retry.'
+      return
+    }
   } else {
     const gitRoot = workspaceStore.workspace?.gitRoot ?? workspaceStore.workspace?.path
     if (!gitRoot) return
@@ -332,6 +421,17 @@ async function clearCredentials() {
           :loading="gitWorkspaceStore.isCommitting"
           @click="openCommitDialog"
         />
+        <Button
+          v-if="hasRemote"
+          label="Create PR"
+          icon="pi pi-github"
+          size="small"
+          outlined
+          title="Open a pull request on GitHub"
+          data-testid="git-create-pr-btn"
+          :loading="gitWorkspaceStore.isCreatingPr"
+          @click="openPrDialog"
+        />
       </div>
     </div>
 
@@ -356,6 +456,21 @@ async function clearCredentials() {
       class="git-message"
     >
       {{ lastMessage }}
+    </div>
+
+    <div
+      v-if="prResult"
+      class="git-message pr-result"
+      data-testid="git-pr-result"
+    >
+      <span>Pull request #{{ prResult.number }} is ready.</span>
+      <Button
+        label="Open PR"
+        icon="pi pi-external-link"
+        text
+        size="small"
+        @click="openPrLink"
+      />
     </div>
 
     <Dialog
@@ -388,6 +503,70 @@ async function clearCredentials() {
           :loading="gitWorkspaceStore.isSwitchingBranch"
           data-testid="create-branch-btn"
           @click="confirmNewBranch"
+        />
+      </template>
+    </Dialog>
+
+    <Dialog
+      v-model:visible="showPrDialog"
+      modal
+      header="Create Pull Request"
+      :style="{ width: '440px' }"
+    >
+      <div class="commit-dialog">
+        <div class="pr-branch-row">
+          <span class="pr-branch-chip">
+            <i class="pi pi-code-branch" /> {{ branchName }}
+          </span>
+          <i class="pi pi-arrow-right pr-branch-arrow" />
+          <span class="pr-branch-chip">
+            <i class="pi pi-cloud" /> {{ prBase || '—' }}
+          </span>
+        </div>
+
+        <label for="pr-base">Target branch (base)</label>
+        <Select
+          id="pr-base"
+          v-model="prBase"
+          :options="prBaseOptions"
+          placeholder="Select a base branch"
+          data-testid="pr-base-select"
+          editable
+        />
+
+        <label for="pr-title">Title</label>
+        <InputText
+          id="pr-title"
+          v-model="prTitle"
+          placeholder="Pull request title"
+          data-testid="pr-title-input"
+        />
+
+        <label for="pr-body">Description (optional)</label>
+        <Textarea
+          id="pr-body"
+          v-model="prBody"
+          rows="4"
+          placeholder="Describe your changes…"
+          auto-resize
+        />
+        <small class="branch-hint">
+          The current branch must already be pushed to the remote. Use “Commit &amp; Push” first if needed.
+        </small>
+      </div>
+      <template #footer>
+        <Button
+          label="Cancel"
+          text
+          @click="showPrDialog = false"
+        />
+        <Button
+          label="Create pull request"
+          icon="pi pi-github"
+          :disabled="!canSubmitPr"
+          :loading="gitWorkspaceStore.isCreatingPr"
+          data-testid="pr-submit-btn"
+          @click="confirmCreatePr"
         />
       </template>
     </Dialog>
@@ -620,5 +799,35 @@ async function clearCredentials() {
 .token-error {
   color: var(--red-500);
   font-size: 0.75rem;
+}
+
+.pr-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.pr-branch-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.pr-branch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  background: var(--surface-100, rgba(127, 127, 127, 0.12));
+  font-weight: 500;
+}
+
+.pr-branch-arrow {
+  font-size: 0.75rem;
+  opacity: 0.7;
 }
 </style>

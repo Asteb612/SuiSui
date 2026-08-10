@@ -50,6 +50,30 @@ export interface BranchListResult {
   current: string
   /** All local branch names (includes `current`), sorted. */
   branches: string[]
+  /** Remote-tracking branch names on `origin` (short names, no `origin/` prefix), sorted. */
+  remoteBranches: string[]
+}
+
+export interface CreatePullRequestOptions {
+  /** PR title. Required. */
+  title: string
+  /** PR description (Markdown). Optional. */
+  body?: string
+  /** Target branch the changes should merge into (e.g. `main`). */
+  base: string
+  /** Source branch that carries the changes (usually the current branch). */
+  head: string
+}
+
+export interface PullRequestResult {
+  /** The PR number assigned by GitHub. */
+  number: number
+  /** The PR's web URL (`html_url`). */
+  url: string
+  /** The PR title as stored on GitHub. */
+  title: string
+  /** The PR state (`open`, `closed`, …). */
+  state: string
 }
 
 export interface CommitPushOptions {

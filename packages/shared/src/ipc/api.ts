@@ -7,7 +7,7 @@ import type { AppSettings } from '../types/settings'
 import type { WorkspaceVariable } from '../types/variables'
 import type { NodeRuntimeInfo, NodeExtractionResult } from '../types/node'
 import type { DependencyStatus, DependencyInstallResult, PackageJsonCheckResult } from '../types/dependency'
-import type { GitWorkspaceParams, GitCredentials, WorkspaceMetadata, PullResult, WorkspaceStatusResult, CommitPushOptions, CommitPushResult, BranchListResult } from '../types/gitWorkspace'
+import type { GitWorkspaceParams, GitCredentials, WorkspaceMetadata, PullResult, WorkspaceStatusResult, CommitPushOptions, CommitPushResult, BranchListResult, CreatePullRequestOptions, PullRequestResult } from '../types/gitWorkspace'
 import type { AIProviderConfig, AIProviderStatus, AIStatusTarget, AIGenerationRequest, AIStreamChunk, AIStreamDone, AIStreamError } from '../types/ai'
 import type {
   RecorderStartOptions,
@@ -135,6 +135,12 @@ export interface ElectronAPI {
     listBranches: (localPath: string) => Promise<BranchListResult>
     checkoutBranch: (localPath: string, branch: string) => Promise<void>
     createBranch: (localPath: string, branch: string) => Promise<void>
+    /** Open a pull request on `origin` using the stored GitHub token. */
+    createPullRequest: (
+      localPath: string,
+      credentials: GitCredentials | undefined,
+      options: CreatePullRequestOptions
+    ) => Promise<PullRequestResult>
   }
 
   gitCredentials: {

@@ -14,6 +14,8 @@ import type {
   CommitPushOptions,
   CommitPushResult,
   BranchListResult,
+  CreatePullRequestOptions,
+  PullRequestResult,
 } from '@suisui/shared'
 import {
   GitAuthError,
@@ -55,6 +57,32 @@ function mapHttpError(err: unknown): never {
   throw err
 }
 
+/**
+ * Extract `{ owner, repo }` from a GitHub remote URL. Handles both HTTPS
+ * (`https://github.com/owner/repo.git`) and SCP-style SSH
+ * (`git@github.com:owner/repo.git`) forms, with or without the `.git` suffix.
+ */
+function parseGithubRemote(url: string): { owner: string; repo: string } | null {
+  const match = url.match(/github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i)
+  if (!match) return null
+  return { owner: match[1], repo: match[2] }
+}
+
+/** Best-effort human-readable message from a GitHub REST error payload. */
+function githubErrorMessage(data: unknown, status: number): string {
+  if (data && typeof data === 'object') {
+    const payload = data as { message?: unknown; errors?: unknown }
+    const errors = Array.isArray(payload.errors) ? payload.errors : []
+    const detail = errors
+      .map((e) => (e && typeof e === 'object' ? (e as { message?: unknown }).message : undefined))
+      .filter((m): m is string => typeof m === 'string' && m.length > 0)
+      .join('; ')
+    if (detail) return detail
+    if (typeof payload.message === 'string' && payload.message.length > 0) return payload.message
+  }
+  return `GitHub returned an error (HTTP ${status}).`
+}
+
 function matchesFilterGlob(filePath: string, globs: string[]): boolean {
   for (const glob of globs) {
     // Simple glob matching: convert to regex
@@ -70,6 +98,12 @@ function matchesFilterGlob(filePath: string, globs: string[]): boolean {
 }
 
 export class GitWorkspaceService {
+  /**
+   * `fetch` is injectable so the PR-creation path can be unit-tested without
+   * hitting the network (Constitution III — no real remote calls in tests).
+   */
+  constructor(private fetchImpl: typeof fetch = fetch) {}
+
   private async ensureRepoInitialized(localPath: string): Promise<void> {
     const dir = localPath
     await fsPromises.mkdir(dir, { recursive: true })
@@ -328,11 +362,14 @@ export class GitWorkspaceService {
     }
   }
 
-  /** List local branches and the currently checked-out one. */
+  /** List local branches, remote-tracking branches, and the currently checked-out one. */
   async listBranches(localPath: string): Promise<BranchListResult> {
     const dir = localPath
     await this.ensureRepoInitialized(localPath)
-    const branches = (await git.listBranches({ fs, dir })).filter((b) => b && b !== 'HEAD')
+    const branches = ((await git.listBranches({ fs, dir })) ?? []).filter((b) => b && b !== 'HEAD')
+    const remoteBranches = (
+      (await git.listBranches({ fs, dir, remote: 'origin' }).catch((): string[] => [])) ?? []
+    ).filter((b) => b && b !== 'HEAD')
     let current = 'main'
     try {
       current = (await git.currentBranch({ fs, dir, fullname: false })) ?? 'main'
@@ -341,15 +378,42 @@ export class GitWorkspaceService {
     }
     // A freshly-initialized branch may not appear in listBranches until it has a commit.
     if (current && !branches.includes(current)) branches.push(current)
-    return { current, branches: [...new Set(branches)].sort() }
+    return {
+      current,
+      branches: [...new Set(branches)].sort(),
+      remoteBranches: [...new Set(remoteBranches)].sort(),
+    }
   }
 
-  /** Switch to an existing local branch. Fails if uncommitted changes would be overwritten. */
+  /**
+   * Switch branches. Checks out an existing local branch directly; if the name
+   * only exists as a remote-tracking branch, creates a local branch pointing at
+   * the remote head and switches to it. Fails if uncommitted changes would be
+   * overwritten.
+   */
   async checkoutBranch(localPath: string, branch: string): Promise<void> {
     const dir = localPath
     await this.ensureRepoInitialized(localPath)
     const name = branch.trim()
     if (!name) throw new Error('Branch name is required')
+
+    const localBranches = (await git.listBranches({ fs, dir })) ?? []
+    if (!localBranches.includes(name)) {
+      const remoteBranches = (await git.listBranches({ fs, dir, remote: 'origin' }).catch((): string[] => [])) ?? []
+      if (remoteBranches.includes(name)) {
+        // Create a local branch tracking the remote head, then switch to it.
+        await git.branch({
+          fs,
+          dir,
+          ref: name,
+          object: `refs/remotes/origin/${name}`,
+          checkout: true,
+        })
+        logger.info('Checked out remote branch as a local tracking branch', { dir, branch: name })
+        return
+      }
+    }
+
     await git.checkout({ fs, dir, ref: name })
     logger.info('Checked out branch', { dir, branch: name })
   }
@@ -364,6 +428,95 @@ export class GitWorkspaceService {
     if (existing.includes(name)) throw new Error(`Branch "${name}" already exists`)
     await git.branch({ fs, dir, ref: name, checkout: true })
     logger.info('Created and checked out branch', { dir, branch: name })
+  }
+
+  /** Resolve the GitHub `{ owner, repo }` for a workspace from its origin remote (or metadata). */
+  private async resolveGithubRepo(dir: string): Promise<{ owner: string; repo: string }> {
+    const remotes = await git
+      .listRemotes({ fs, dir })
+      .catch((): Array<{ remote: string; url: string }> => [])
+    const origin = remotes.find((r) => r.remote === 'origin')
+    const parsed = origin?.url ? parseGithubRemote(origin.url) : null
+    if (parsed) return parsed
+
+    const meta = await readMeta(dir)
+    if (meta?.owner && meta?.repo) return { owner: meta.owner, repo: meta.repo }
+
+    throw new Error('Could not determine the GitHub repository for this workspace.')
+  }
+
+  /**
+   * Open a pull request on `origin` via the GitHub REST API using the stored
+   * token. The head branch must already be pushed to the remote — GitHub's
+   * error message is surfaced verbatim when it is not.
+   */
+  async createPullRequest(
+    localPath: string,
+    credentials: GitCredentials | undefined,
+    options: CreatePullRequestOptions
+  ): Promise<PullRequestResult> {
+    const dir = localPath
+    const token = credentials?.token
+    if (!token) {
+      throw new GitAuthError('A GitHub token is required to create a pull request.')
+    }
+
+    const title = options?.title?.trim()
+    if (!title) throw new Error('A pull request title is required')
+    const base = options?.base?.trim()
+    if (!base) throw new Error('A target (base) branch is required')
+    const head = options?.head?.trim()
+    if (!head) throw new Error('A source (head) branch is required')
+    if (head === base) {
+      throw new Error('The source and target branches must be different')
+    }
+
+    const { owner, repo } = await this.resolveGithubRepo(dir)
+
+    let response: Response
+    try {
+      response = await this.fetchImpl(`https://api.github.com/repos/${owner}/${repo}/pulls`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${token}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
+          'User-Agent': 'SuiSui',
+        },
+        body: JSON.stringify({ title, body: options.body ?? '', head, base }),
+      })
+    } catch (err) {
+      logger.error('Pull request creation failed (network)', err instanceof Error ? err : new Error(String(err)))
+      throw new Error('Failed to reach GitHub. Check your connection and try again.')
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      throw new GitAuthError('Authentication failed. Ensure your GitHub token has the "repo" scope.')
+    }
+
+    const data = (await response.json().catch(() => null)) as {
+      number?: number
+      html_url?: string
+      title?: string
+      state?: string
+    } | null
+
+    if (!response.ok) {
+      throw new Error(githubErrorMessage(data, response.status))
+    }
+
+    if (!data || typeof data.number !== 'number' || typeof data.html_url !== 'string') {
+      throw new Error('GitHub returned an unexpected response while creating the pull request.')
+    }
+
+    logger.info('Created pull request', { owner, repo, number: data.number })
+    return {
+      number: data.number,
+      url: data.html_url,
+      title: data.title ?? title,
+      state: data.state ?? 'open',
+    }
   }
 
   async commitAndPush(
