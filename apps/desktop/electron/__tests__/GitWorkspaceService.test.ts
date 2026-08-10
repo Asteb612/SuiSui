@@ -102,23 +102,49 @@ describe('GitWorkspaceService', () => {
     )
   })
 
-  it('lists branches with the current one, filtering HEAD and sorting', async () => {
+  it('lists local and remote branches, filtering HEAD and sorting', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-gitws-branches-'))
-    gitMock.listBranches.mockResolvedValue(['main', 'dev', 'HEAD'])
+    gitMock.listBranches.mockImplementation(async (opts: { remote?: string }) =>
+      opts?.remote ? ['main', 'feature/remote', 'HEAD'] : ['main', 'dev', 'HEAD']
+    )
     gitMock.currentBranch.mockResolvedValue('dev')
 
     const result = await service.listBranches(dir)
 
     expect(result.current).toBe('dev')
     expect(result.branches).toEqual(['dev', 'main'])
+    expect(result.remoteBranches).toEqual(['feature/remote', 'main'])
   })
 
-  it('checks out an existing branch', async () => {
+  it('checks out an existing local branch directly', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-gitws-checkout-'))
+    gitMock.listBranches.mockImplementation(async (opts: { remote?: string }) =>
+      opts?.remote ? [] : ['main', 'dev']
+    )
 
     await service.checkoutBranch(dir, 'dev')
 
     expect(gitMock.checkout).toHaveBeenCalledWith(expect.objectContaining({ dir, ref: 'dev' }))
+    expect(gitMock.branch).not.toHaveBeenCalled()
+  })
+
+  it('creates a local tracking branch when switching to a remote-only branch', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-gitws-checkout-remote-'))
+    gitMock.listBranches.mockImplementation(async (opts: { remote?: string }) =>
+      opts?.remote ? ['feature/remote'] : ['main']
+    )
+
+    await service.checkoutBranch(dir, 'feature/remote')
+
+    expect(gitMock.branch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dir,
+        ref: 'feature/remote',
+        object: 'refs/remotes/origin/feature/remote',
+        checkout: true,
+      })
+    )
+    expect(gitMock.checkout).not.toHaveBeenCalled()
   })
 
   it('creates a new branch and checks it out, rejecting duplicates', async () => {
@@ -568,5 +594,130 @@ describe('commitAndPush — extended', () => {
         paths: ['.'],
       })
     ).rejects.toThrow(GitAuthError)
+  })
+})
+
+describe('createPullRequest', () => {
+  const gitMock = vi.mocked(git, true)
+
+  function makeService(fetchImpl: typeof fetch) {
+    return new GitWorkspaceService(fetchImpl)
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    gitMock.listRemotes.mockResolvedValue([
+      { remote: 'origin', url: 'https://github.com/test-owner/test-repo.git' },
+    ])
+  })
+
+  it('POSTs to the GitHub API and returns the created PR', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-gitws-pr-'))
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 201,
+      json: async () => ({
+        number: 42,
+        html_url: 'https://github.com/test-owner/test-repo/pull/42',
+        title: 'My change',
+        state: 'open',
+      }),
+    })) as unknown as typeof fetch
+    const service = makeService(fetchMock)
+
+    const result = await service.createPullRequest(dir, { token: 'ghp_secret' }, {
+      title: 'My change',
+      body: 'Details',
+      base: 'main',
+      head: 'feature/x',
+    })
+
+    expect(result).toEqual({
+      number: 42,
+      url: 'https://github.com/test-owner/test-repo/pull/42',
+      title: 'My change',
+      state: 'open',
+    })
+    const [url, init] = (fetchMock as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(url).toBe('https://api.github.com/repos/test-owner/test-repo/pulls')
+    expect(init.method).toBe('POST')
+    expect(init.headers.Authorization).toBe('Bearer ghp_secret')
+    expect(JSON.parse(init.body)).toEqual({
+      title: 'My change',
+      body: 'Details',
+      head: 'feature/x',
+      base: 'main',
+    })
+  })
+
+  it('requires a token', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-gitws-pr-notoken-'))
+    const fetchMock = vi.fn() as unknown as typeof fetch
+    const service = makeService(fetchMock)
+
+    await expect(
+      service.createPullRequest(dir, undefined, { title: 'T', base: 'main', head: 'dev' })
+    ).rejects.toThrow(GitAuthError)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects when head and base are the same', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-gitws-pr-same-'))
+    const fetchMock = vi.fn() as unknown as typeof fetch
+    const service = makeService(fetchMock)
+
+    await expect(
+      service.createPullRequest(dir, { token: 't' }, { title: 'T', base: 'main', head: 'main' })
+    ).rejects.toThrow(/must be different/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('maps 401/403 responses to GitAuthError', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-gitws-pr-auth-'))
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 403,
+      json: async () => ({ message: 'Forbidden' }),
+    })) as unknown as typeof fetch
+    const service = makeService(fetchMock)
+
+    await expect(
+      service.createPullRequest(dir, { token: 't' }, { title: 'T', base: 'main', head: 'dev' })
+    ).rejects.toThrow(GitAuthError)
+  })
+
+  it('surfaces the GitHub error message on 422', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-gitws-pr-422-'))
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 422,
+      json: async () => ({
+        message: 'Validation Failed',
+        errors: [{ message: 'No commits between main and dev' }],
+      }),
+    })) as unknown as typeof fetch
+    const service = makeService(fetchMock)
+
+    await expect(
+      service.createPullRequest(dir, { token: 't' }, { title: 'T', base: 'main', head: 'dev' })
+    ).rejects.toThrow(/No commits between main and dev/)
+  })
+
+  it('resolves owner/repo from the origin remote URL', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'suisui-gitws-pr-owner-'))
+    gitMock.listRemotes.mockResolvedValue([
+      { remote: 'origin', url: 'git@github.com:acme/widgets.git' },
+    ])
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 201,
+      json: async () => ({ number: 1, html_url: 'https://github.com/acme/widgets/pull/1', title: 'T', state: 'open' }),
+    })) as unknown as typeof fetch
+    const service = makeService(fetchMock)
+
+    await service.createPullRequest(dir, { token: 't' }, { title: 'T', base: 'main', head: 'dev' })
+
+    const [url] = (fetchMock as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(url).toBe('https://api.github.com/repos/acme/widgets/pulls')
   })
 })

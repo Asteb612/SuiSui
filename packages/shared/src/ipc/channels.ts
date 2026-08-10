@@ -74,6 +74,7 @@ export const IPC_CHANNELS = {
   GIT_WS_LIST_BRANCHES: 'gitws:listBranches',
   GIT_WS_CHECKOUT_BRANCH: 'gitws:checkoutBranch',
   GIT_WS_CREATE_BRANCH: 'gitws:createBranch',
+  GIT_WS_CREATE_PR: 'gitws:createPullRequest',
 
   // Git Credentials
   GIT_CRED_SAVE: 'git:credSave',

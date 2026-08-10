@@ -35,6 +35,7 @@ import {
 import type {
   GitWorkspaceParams,
   CommitPushOptions,
+  CreatePullRequestOptions,
 } from '@suisui/shared'
 import pathModule from 'node:path'
 import { isValidTagName } from '@suisui/shared'
@@ -505,16 +506,26 @@ export function registerIpcHandlers(
     })
 
     ipcMain.handle(IPC_CHANNELS.GIT_WS_LIST_BRANCHES, async () => {
-      return { current: testCurrentBranch, branches: [...testBranches].sort() }
+      return { current: testCurrentBranch, branches: [...testBranches].sort(), remoteBranches: [] }
     })
 
     ipcMain.handle(IPC_CHANNELS.GIT_WS_CHECKOUT_BRANCH, async (_event, _localPath: string, branch: string) => {
+      if (!testBranches.includes(branch)) testBranches.push(branch)
       testCurrentBranch = branch
     })
 
     ipcMain.handle(IPC_CHANNELS.GIT_WS_CREATE_BRANCH, async (_event, _localPath: string, branch: string) => {
       if (!testBranches.includes(branch)) testBranches.push(branch)
       testCurrentBranch = branch
+    })
+
+    ipcMain.handle(IPC_CHANNELS.GIT_WS_CREATE_PR, async (_event, _localPath: string, _creds, options: { head: string; base: string; title: string }) => {
+      return {
+        number: 1,
+        url: `https://github.com/test-owner/test-repo/pull/1`,
+        title: options?.title ?? 'Test PR',
+        state: 'open',
+      }
     })
 
     // Git Credentials handlers (test mode mocks)
@@ -551,6 +562,10 @@ export function registerIpcHandlers(
 
     ipcMain.handle(IPC_CHANNELS.GIT_WS_CREATE_BRANCH, async (_event, localPath: string, branch: string) => {
       return gitWorkspaceService.createBranch(localPath, branch)
+    })
+
+    ipcMain.handle(IPC_CHANNELS.GIT_WS_CREATE_PR, async (_event, localPath: string, credentials: GitCredentials | undefined, options: CreatePullRequestOptions) => {
+      return gitWorkspaceService.createPullRequest(localPath, credentials, options)
     })
 
     ipcMain.handle(IPC_CHANNELS.GIT_CRED_SAVE, async (_event, workspacePath: string, credentials: GitCredentials) => {

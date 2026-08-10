@@ -109,6 +109,8 @@ const api: ElectronAPI = {
     listBranches: (localPath) => ipcRenderer.invoke(IPC_CHANNELS.GIT_WS_LIST_BRANCHES, localPath),
     checkoutBranch: (localPath, branch) => ipcRenderer.invoke(IPC_CHANNELS.GIT_WS_CHECKOUT_BRANCH, localPath, branch),
     createBranch: (localPath, branch) => ipcRenderer.invoke(IPC_CHANNELS.GIT_WS_CREATE_BRANCH, localPath, branch),
+    createPullRequest: (localPath, credentials, options) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_WS_CREATE_PR, localPath, credentials, options),
   },
 
   gitCredentials: {
