@@ -500,6 +500,10 @@ export function registerIpcHandlers(
       }
     })
 
+    ipcMain.handle(IPC_CHANNELS.GIT_WS_DIFF, async () => {
+      return { files: [] }
+    })
+
     ipcMain.handle(IPC_CHANNELS.GIT_WS_COMMIT_PUSH, async () => {
       return { commitOid: 'mock-commit-oid', pushed: true }
     })
@@ -535,6 +539,10 @@ export function registerIpcHandlers(
 
     ipcMain.handle(IPC_CHANNELS.GIT_WS_STATUS, async (_event, localPath: string) => {
       return gitWorkspaceService.getStatus(localPath)
+    })
+
+    ipcMain.handle(IPC_CHANNELS.GIT_WS_DIFF, async (_event, localPath: string) => {
+      return gitWorkspaceService.getDiff(localPath)
     })
 
     ipcMain.handle(IPC_CHANNELS.GIT_WS_COMMIT_PUSH, async (_event, localPath: string, credentials: GitCredentials | undefined, options: CommitPushOptions) => {

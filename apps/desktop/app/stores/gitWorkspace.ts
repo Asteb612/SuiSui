@@ -5,6 +5,7 @@ import type {
   CommitPushOptions,
   GitWorkspaceParams,
   GitCredentials,
+  WorkspaceDiffResult,
 } from '@suisui/shared'
 
 export const useGitWorkspaceStore = defineStore('gitWorkspace', {
@@ -14,6 +15,7 @@ export const useGitWorkspaceStore = defineStore('gitWorkspace', {
     isPulling: false,
     isCommitting: false,
     isSwitchingBranch: false,
+    isDiffing: false,
     status: null as WorkspaceStatusResult | null,
     error: null as string | null,
   }),
@@ -83,6 +85,19 @@ export const useGitWorkspaceStore = defineStore('gitWorkspace', {
       }
     },
 
+    async getDiff(localPath: string): Promise<WorkspaceDiffResult> {
+      this.isDiffing = true
+      this.error = null
+      try {
+        return await window.api.gitWorkspace.diff(localPath)
+      } catch (err) {
+        this.error = err instanceof Error ? err.message : 'Failed to compute diff'
+        throw err
+      } finally {
+        this.isDiffing = false
+      }
+    },
+
     async listBranches(localPath: string) {
       return window.api.gitWorkspace.listBranches(localPath)
     },
@@ -123,6 +138,7 @@ export const useGitWorkspaceStore = defineStore('gitWorkspace', {
       this.isPulling = false
       this.isCommitting = false
       this.isSwitchingBranch = false
+      this.isDiffing = false
     },
   },
 })

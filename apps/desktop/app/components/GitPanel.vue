@@ -4,7 +4,7 @@ import { validateGitHubToken } from '@suisui/shared'
 import { useGithubStore } from '~/stores/gitCredentials'
 import { useGitWorkspaceStore } from '~/stores/gitWorkspace'
 import { useWorkspaceStore } from '~/stores/workspace'
-import type { GitCredentials } from '@suisui/shared'
+import type { GitCredentials, FileDiff } from '@suisui/shared'
 
 const githubStore = useGithubStore()
 const gitWorkspaceStore = useGitWorkspaceStore()
@@ -13,6 +13,8 @@ const commitMessage = ref('')
 const lastMessage = ref<string | null>(null)
 const panelError = ref<string | null>(null)
 const showCommitDialog = ref(false)
+const showDiffDialog = ref(false)
+const diffFiles = ref<FileDiff[]>([])
 const showAuthDialog = ref(false)
 const authToken = ref('')
 const pendingAction = ref<'pull' | 'commitAndPush' | null>(null)
@@ -189,6 +191,20 @@ function openCommitDialog() {
   showCommitDialog.value = true
 }
 
+async function openDiffDialog() {
+  if (!gitRoot.value) return
+  showDiffDialog.value = true
+  diffFiles.value = []
+  try {
+    const result = await gitWorkspaceStore.getDiff(gitRoot.value)
+    diffFiles.value = result.files
+    panelError.value = null
+  } catch (err) {
+    panelError.value = err instanceof Error ? err.message : 'Failed to compute diff'
+    showDiffDialog.value = false
+  }
+}
+
 async function commitAndPush() {
   if (!commitMessage.value.trim()) return
 
@@ -339,8 +355,19 @@ async function clearCredentials() {
       v-if="hasChanges"
       class="changes-indicator"
     >
-      <i class="pi pi-circle-fill" />
-      {{ changeCount }} changes
+      <span class="changes-count">
+        <i class="pi pi-circle-fill" />
+        {{ changeCount }} changes
+      </span>
+      <Button
+        label="Review changes"
+        icon="pi pi-eye"
+        text
+        size="small"
+        class="review-btn"
+        data-testid="git-review-btn"
+        @click="openDiffDialog"
+      />
     </div>
 
     <div
@@ -399,7 +426,16 @@ async function clearCredentials() {
       :style="{ width: '400px' }"
     >
       <div class="commit-dialog">
-        <label for="commit-message">Commit Message</label>
+        <div class="commit-dialog-top">
+          <label for="commit-message">Commit Message</label>
+          <Button
+            label="Review changes"
+            icon="pi pi-eye"
+            text
+            size="small"
+            @click="openDiffDialog"
+          />
+        </div>
         <Textarea
           id="commit-message"
           v-model="commitMessage"
@@ -420,6 +456,32 @@ async function clearCredentials() {
           :disabled="!commitMessage.trim()"
           :loading="gitWorkspaceStore.isCommitting"
           @click="commitAndPush"
+        />
+      </template>
+    </Dialog>
+
+    <Dialog
+      v-model:visible="showDiffDialog"
+      modal
+      header="Review changes"
+      :style="{ width: '640px', maxWidth: '95vw' }"
+      data-testid="git-diff-dialog"
+    >
+      <GitDiffViewer
+        :files="diffFiles"
+        :loading="gitWorkspaceStore.isDiffing"
+      />
+      <template #footer>
+        <Button
+          label="Close"
+          text
+          @click="showDiffDialog = false"
+        />
+        <Button
+          v-if="hasChanges"
+          :label="hasRemote ? 'Commit & Push' : 'Commit'"
+          :icon="hasRemote ? 'pi pi-upload' : 'pi pi-check'"
+          @click="() => { showDiffDialog = false; openCommitDialog() }"
         />
       </template>
     </Dialog>
@@ -546,13 +608,32 @@ async function clearCredentials() {
 .changes-indicator {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 0.5rem;
   font-size: 0.75rem;
   color: #f59e0b;
 }
 
-.changes-indicator i {
+.changes-count {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.changes-count i {
   font-size: 0.5rem;
+}
+
+.review-btn {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.commit-dialog-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
 }
 
 .git-actions {

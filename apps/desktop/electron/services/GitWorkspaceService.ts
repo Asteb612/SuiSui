@@ -14,11 +14,14 @@ import type {
   CommitPushOptions,
   CommitPushResult,
   BranchListResult,
+  WorkspaceDiffResult,
+  FileChangeType,
 } from '@suisui/shared'
 import {
   GitAuthError,
   WorkspaceNotFoundError,
   MergeConflictError,
+  buildFileDiff,
 } from '@suisui/shared'
 import { readMeta, writeMeta, withWorkspaceLock } from './WorkspaceMeta'
 import { createLogger } from '../utils/logger'
@@ -53,6 +56,36 @@ function mapHttpError(err: unknown): never {
     throw new WorkspaceNotFoundError('Repository not found.')
   }
   throw err
+}
+
+/**
+ * Classify one `git.statusMatrix` row (`[filepath, head, workdir, stage]`) into a
+ * user-facing status. Shared by `getStatus` and `getDiff` so both agree on what
+ * "changed" means. Returns null for rows that represent no change.
+ */
+function classifyStatusRow(head: number, workdir: number, stage: number): FileStatusType | null {
+  if (head === 0 && workdir === 2 && stage === 0) return 'untracked'
+  if (head === 1 && workdir === 2 && stage === 1) return 'modified'
+  if (head === 1 && workdir === 0 && stage === 0) return 'deleted'
+  if (head === 0 && workdir === 2 && stage === 2) return 'added'
+  if (head === 1 && workdir === 2 && stage === 2) return 'modified'
+  if (head === 1 && workdir === 2 && stage === 3) return 'modified'
+  if (head === 0 && workdir === 2 && stage === 3) return 'added'
+  if (head === 1 && workdir === 0 && stage === 1) return 'deleted'
+  return null
+}
+
+/** Map a working-tree status to the coarser change type the diff view renders. */
+function statusToChangeType(status: FileStatusType): FileChangeType {
+  switch (status) {
+    case 'deleted':
+      return 'deleted'
+    case 'modified':
+      return 'modified'
+    // 'added' and 'untracked' are both "new file" for diff purposes.
+    default:
+      return 'added'
+  }
 }
 
 function matchesFilterGlob(filePath: string, globs: string[]): boolean {
@@ -283,26 +316,7 @@ export class GitWorkspaceService {
     const fileStatuses: FileStatus[] = []
 
     for (const [filepath, head, workdir, stage] of matrix) {
-      let status: FileStatusType | null = null
-
-      if (head === 0 && workdir === 2 && stage === 0) {
-        status = 'untracked'
-      } else if (head === 1 && workdir === 2 && stage === 1) {
-        status = 'modified'
-      } else if (head === 1 && workdir === 0 && stage === 0) {
-        status = 'deleted'
-      } else if (head === 0 && workdir === 2 && stage === 2) {
-        status = 'added'
-      } else if (head === 1 && workdir === 2 && stage === 2) {
-        status = 'modified'
-      } else if (head === 1 && workdir === 2 && stage === 3) {
-        status = 'modified'
-      } else if (head === 0 && workdir === 2 && stage === 3) {
-        status = 'added'
-      } else if (head === 1 && workdir === 0 && stage === 1) {
-        status = 'deleted'
-      }
-
+      const status = classifyStatusRow(head, workdir, stage)
       if (status) {
         fileStatuses.push({ path: filepath, status })
       }
@@ -326,6 +340,104 @@ export class GitWorkspaceService {
       filteredStatus,
       counts,
     }
+  }
+
+  /** Read a file's content at HEAD, or null if it doesn't exist there / can't be read. */
+  private async readHeadContent(dir: string, headOid: string | null, filepath: string): Promise<string | null> {
+    if (!headOid) return null
+    try {
+      const { blob } = await git.readBlob({ fs, dir, oid: headOid, filepath })
+      return Buffer.from(blob).toString('utf8')
+    } catch {
+      return null
+    }
+  }
+
+  /** Read a file's working-tree content, or null if it's absent / unreadable. */
+  private async readWorkdirContent(dir: string, filepath: string): Promise<string | null> {
+    try {
+      return await fsPromises.readFile(path.join(dir, filepath), 'utf8')
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Build a human-readable, scenario-level diff of the uncommitted changes
+   * (issue #81). For every changed file it gathers the HEAD content and the
+   * working-tree content, then hands the pair to the pure `buildFileDiff` in
+   * `@suisui/shared`, which renders `.feature` files as scenario/step changes and
+   * falls back to a raw line diff for everything else.
+   *
+   * A pure-rename (a delete + add whose bytes are identical) is collapsed into a
+   * single `renamed` entry so the review isn't cluttered with a phantom
+   * delete/add pair.
+   */
+  async getDiff(localPath: string): Promise<WorkspaceDiffResult> {
+    const dir = localPath
+    await this.ensureRepoInitialized(localPath)
+
+    const matrix = await git.statusMatrix({ fs, dir })
+    const headOid = await git.resolveRef({ fs, dir, ref: 'HEAD' }).catch(() => null)
+
+    interface Changed {
+      path: string
+      changeType: FileChangeType
+      before: string | null
+      after: string | null
+    }
+
+    const changes: Changed[] = []
+    for (const [filepath, head, workdir, stage] of matrix) {
+      const status = classifyStatusRow(head, workdir, stage)
+      if (!status) continue
+      const changeType = statusToChangeType(status)
+      const before = changeType === 'added' ? null : await this.readHeadContent(dir, headOid, filepath)
+      const after = changeType === 'deleted' ? null : await this.readWorkdirContent(dir, filepath)
+      changes.push({ path: filepath, changeType, before, after })
+    }
+
+    // Pure-rename detection: a deleted file whose old content is byte-identical
+    // to a newly-added file's content is the same file under a new path.
+    const deletions = changes.filter((c) => c.changeType === 'deleted')
+    const additions = changes.filter((c) => c.changeType === 'added')
+    const paired = new Set<Changed>()
+    const files = []
+
+    for (const del of deletions) {
+      if (del.before == null || del.before === '') continue
+      const match = additions.find((add) => !paired.has(add) && add.after === del.before)
+      if (match) {
+        paired.add(del)
+        paired.add(match)
+        files.push(
+          buildFileDiff({
+            path: match.path,
+            oldPath: del.path,
+            changeType: 'renamed',
+            before: del.before,
+            after: match.after,
+          })
+        )
+      }
+    }
+
+    for (const change of changes) {
+      if (paired.has(change)) continue
+      files.push(
+        buildFileDiff({
+          path: change.path,
+          changeType: change.changeType,
+          before: change.before,
+          after: change.after,
+        })
+      )
+    }
+
+    // Stable, path-sorted order so the review list doesn't jump between calls.
+    files.sort((a, b) => a.path.localeCompare(b.path))
+
+    return { files }
   }
 
   /** List local branches and the currently checked-out one. */

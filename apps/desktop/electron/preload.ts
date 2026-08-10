@@ -104,6 +104,7 @@ const api: ElectronAPI = {
     cloneOrOpen: (params) => ipcRenderer.invoke(IPC_CHANNELS.GIT_WS_CLONE_OR_OPEN, params),
     pull: (localPath, credentials) => ipcRenderer.invoke(IPC_CHANNELS.GIT_WS_PULL, localPath, credentials),
     status: (localPath) => ipcRenderer.invoke(IPC_CHANNELS.GIT_WS_STATUS, localPath),
+    diff: (localPath) => ipcRenderer.invoke(IPC_CHANNELS.GIT_WS_DIFF, localPath),
     commitAndPush: (localPath, credentials, options) =>
       ipcRenderer.invoke(IPC_CHANNELS.GIT_WS_COMMIT_PUSH, localPath, credentials, options),
     listBranches: (localPath) => ipcRenderer.invoke(IPC_CHANNELS.GIT_WS_LIST_BRANCHES, localPath),

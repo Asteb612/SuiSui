@@ -223,11 +223,31 @@ The header "Change Workspace" button opens a dropdown menu with "Open Local Work
 - Commit button (local-only) or Commit & Push button (with remote)
 - Loading states for operations
 - Connected GitHub user display (avatar, login, disconnect button)
+- **Review changes** button (issue #81) — opens a `GitDiffViewer` dialog showing a
+  human-readable, scenario-level diff of the uncommitted changes before committing
 
 **Store Dependencies:**
 
 - `useGitStore` - git status and operations
 - `useGithubStore` - GitHub connection state
+
+---
+
+### GitDiffViewer.vue
+
+**Purpose:** Renders the pre-commit diff (issue #81) returned by
+`gitWorkspaceStore.getDiff()` — a `FileDiff[]`.
+
+**Rendering:**
+
+- `.feature` files: per-scenario view — added/removed/modified scenarios with a
+  step-level diff and tag changes; feature rename and tag changes are surfaced,
+  and unchanged scenarios are hidden (with a count).
+- Non-feature files: raw line diff (added/removed/context).
+- Renames show `oldPath → path`; binary files show a "contents not shown" note.
+
+Presentation-only: it receives already-computed `FileDiff` objects (the diff is
+built in the main process), so it never parses Gherkin or touches git itself.
 
 ---
 
@@ -726,6 +746,7 @@ The store handles bidirectional conversion between the internal `Scenario` objec
   isCloning: boolean
   isPulling: boolean
   isCommitting: boolean
+  isDiffing: boolean
   status: WorkspaceStatusResult | null
   error: string | null
 }
@@ -733,13 +754,14 @@ The store handles bidirectional conversion between the internal `Scenario` objec
 
 **Actions:**
 
-| Action                   | Description                       |
-| ------------------------ | --------------------------------- |
-| `cloneOrOpen(params)`    | Clone or open a GitHub repository |
-| `pull()`                 | Pull latest changes from remote   |
-| `refreshStatus()`        | Get workspace file status         |
-| `commitAndPush(options)` | Stage, commit, and push changes   |
-| `clear()`                | Reset all state                   |
+| Action                   | Description                          |
+| ------------------------ | ------------------------------------ |
+| `cloneOrOpen(params)`    | Clone or open a GitHub repository    |
+| `pull()`                 | Pull latest changes from remote      |
+| `refreshStatus()`        | Get workspace file status            |
+| `getDiff(localPath)`     | Human-readable pre-commit diff (#81) |
+| `commitAndPush(options)` | Stage, commit, and push changes      |
+| `clear()`                | Reset all state                      |
 
 ---
 

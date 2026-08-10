@@ -1,0 +1,5 @@
+export * from './lineDiff'
+export * from './textDiff'
+export * from './parseFeatureStructure'
+export * from './featureDiff'
+export * from './buildFileDiff'
