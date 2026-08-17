@@ -89,7 +89,7 @@
     "electron-builder": "^25.0.0",
     "jsdom": "^29.1.1",
     "memfs": "^4.64.0",
-    "nuxt": "^4.5.0",
+    "nuxt": "^4.5.1",
     "primeflex": "^4.0.0",
     "primeicons": "^8.0.0",
     "primevue": "^4.5.5",
